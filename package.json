@@ -1,0 +1,17 @@
+{
+  "name": "hotspot",
+  "version": "0.1.0",
+  "description": "Voucher-based Wi-Fi hotspot captive portal and admin panel for MikroTik routers",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "create-admin": "node --disable-warning=ExperimentalWarning src/cli.js create-admin",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "license": "UNLICENSED"
+}

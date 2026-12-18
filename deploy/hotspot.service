@@ -1,0 +1,23 @@
+[Unit]
+Description=Wi-Fi hotspot voucher portal
+After=network.target
+
+[Service]
+Type=simple
+User=hotspot
+Group=hotspot
+WorkingDirectory=/opt/hotspot
+EnvironmentFile=/etc/hotspot/hotspot.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/hotspot/src/server.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hotspot
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

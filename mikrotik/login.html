@@ -1,0 +1,18 @@
+<!doctype html>
+<!--
+  Upload this file to the router's hotspot folder (Files > hotspot/login.html), replacing the default.
+  Change https://portal.example.com to the address of your hotspot server, and add that address to
+  the hotspot walled garden so devices can open it before they log in.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wi-Fi login</title>
+<meta http-equiv="refresh" content="0; url=https://portal.example.com/portal?mac=$(mac-esc)&ip=$(ip)&identity=$(identity)&link-login-only=$(link-login-only-esc)&link-orig=$(link-orig-esc)">
+</head>
+<body>
+<p>Opening the login page… <a href="https://portal.example.com/portal?mac=$(mac-esc)&ip=$(ip)&identity=$(identity)&link-login-only=$(link-login-only-esc)&link-orig=$(link-orig-esc)">Tap here</a> if nothing happens.</p>
+$(if error)<p>$(error)</p>$(endif)
+</body>
+</html>
