@@ -1,18 +1,26 @@
-<!doctype html>
+<!DOCTYPE html>
 <!--
-  Upload this file to the router's hotspot folder (Files > hotspot/login.html), replacing the default.
-  Change https://portal.example.com to the address of your hotspot server, and add that address to
-  the hotspot walled garden so devices can open it before they log in.
+  Upload this file to the router's hotspot folder (Files > hotspot/login.html),
+  replacing the default one. Change PORTAL_URL below to your billing server.
+  It forwards every new client to the billing portal with the details the
+  portal needs to log them back in to this router.
 -->
-<html lang="en">
+<html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Wi-Fi login</title>
-<meta http-equiv="refresh" content="0; url=https://portal.example.com/portal?mac=$(mac-esc)&ip=$(ip)&identity=$(identity)&link-login-only=$(link-login-only-esc)&link-orig=$(link-orig-esc)">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="pragma" content="no-cache">
+<title>Redirecting…</title>
 </head>
-<body>
-<p>Opening the login page… <a href="https://portal.example.com/portal?mac=$(mac-esc)&ip=$(ip)&identity=$(identity)&link-login-only=$(link-login-only-esc)&link-orig=$(link-orig-esc)">Tap here</a> if nothing happens.</p>
-$(if error)<p>$(error)</p>$(endif)
+<body onload="document.forms.r.submit()" style="font-family:sans-serif;text-align:center;padding-top:40px">
+  <form name="r" method="get" action="http://192.168.88.10:3000/portal/">  <!-- PORTAL_URL -->
+    <input type="hidden" name="mac" value="$(mac)">
+    <input type="hidden" name="ip" value="$(ip)">
+    <input type="hidden" name="link-login-only" value="$(link-login-only)">
+    <input type="hidden" name="link-orig" value="$(link-orig)">
+    <input type="hidden" name="error" value="$(error)">
+    <noscript><button type="submit">Continue to login</button></noscript>
+  </form>
+  <p>Opening the Wi-Fi login page…</p>
 </body>
 </html>

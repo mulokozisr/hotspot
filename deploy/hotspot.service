@@ -1,14 +1,19 @@
 [Unit]
-Description=Wi-Fi hotspot voucher portal
-After=network.target
+Description=Wi-Fi hotspot billing (portal, vouchers, M-Pesa)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=hotspot
 Group=hotspot
 WorkingDirectory=/opt/hotspot
-EnvironmentFile=/etc/hotspot/hotspot.env
-ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/hotspot/src/server.js
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=DATA_DIR=/var/lib/hotspot
+# Optional: ADMIN_PASSWORD, HOTSPOT_SECRET_KEY, TRUST_PROXY=1 ...
+EnvironmentFile=-/etc/hotspot/hotspot.env
+ExecStart=/usr/bin/node --no-warnings /opt/hotspot/src/server.js
 Restart=on-failure
 RestartSec=5
 UMask=0077

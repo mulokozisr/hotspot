@@ -1,153 +1,191 @@
-# Hotspot
+# Hotspot Billing
 
-A voucher-based Wi-Fi hotspot for MikroTik routers. Customers connect to the Wi-Fi, see a login page, type the code from a printed voucher, and get online for the time and data their package allows. Staff use a web admin panel to set up packages, print voucher batches, watch sales and manage routers.
+A complete Wi-Fi hotspot billing system: captive portal, time/data vouchers,
+plans, cash and online sales, and a MikroTik router integration, with an admin
+dashboard.
 
-- **No dependencies.** Plain Node.js (22.13 or newer) with the built-in SQLite. Nothing to `npm install`.
-- **One small server** that runs next to your routers, for example on a VPS.
-- **Works with RouterOS 6.43+ and 7** through the RouterOS API (optionally API-SSL).
+## Features
 
-## How it works
+**Customer portal** (`/portal/`)
+- Log in with a voucher code; the clock starts on first use
+- Buy a plan online with M-Pesa STK push (a demo provider is built in for testing)
+- Check remaining time on a voucher
+- Logs the device back in to the MikroTik hotspot automatically
 
-```
-Phone ──Wi-Fi──▶ MikroTik hotspot ──redirect──▶ Hotspot server /portal
-                       ▲                               │ 1. checks the voucher
-                       │ 3. PAP login with the code    │ 2. creates the hotspot user
-                       └───────────────────────────────┘    on the router (RouterOS API)
-```
+**Admin panel** (`/admin/`)
+- Dashboard: revenue today / 7 days / 30 days, 14-day chart, top plans, users online
+- Plans: price, duration, data cap, speed limit (up/down), devices per voucher
+- Vouchers: generate batches (up to 1000), filter/search, print voucher cards, download as CSV, disable, delete
+- Sell voucher: cash sale at the counter, records the payment and prints the code
+- Online users: live sessions from the router, disconnect a device
+- Payments: all sales, manually confirm or fail pending online payments
+- Settings: hotspot name, currency, support contact, payment provider, router connection, admin password
+- Activity log
 
-1. The router sends a new device to its `login.html`. The file in `mikrotik/login.html` immediately forwards it to `/portal` on this server, passing along the device's MAC address, the router identity and the router's own login URL.
-2. The customer enters a voucher code. The server checks it, then connects to the router over the RouterOS API and creates (or updates) a hotspot user named after the code, with the package's time limit, data limit, speed limit and device limit. If the package allows one device, the user is locked to that phone's MAC address.
-3. The portal page then submits the code to the router's login URL, and the router lets the device online.
+**Router integration**
+- MikroTik RouterOS v7 REST API: creates a hotspot user per voucher with its time
+  and data limits, and a user profile per plan with its speed and device limits
+- One-device plans lock the voucher to the phone that first used it (by MAC address),
+  so a code can't be shared
+- Background job every 30 s removes expired vouchers (time or data used up) and
+  disconnects them
+- **Simulation mode** lets you try the whole system without a router
 
-Rules worth knowing:
+## Run it
 
-- **A voucher's clock starts at first use.** A "1 Day" voucher expires 24 hours after it is first entered, whether or not it is in use. A background job removes expired users from the router every minute.
-- **A voucher is only used up if the router accepted it.** If the router can't be reached, the customer sees "try again in a minute" and the voucher stays unused.
-- **The code only goes to a router.** The portal only submits codes to private network addresses (like `10.5.50.1`) or to hosts listed in `HOTSPOT_LOGIN_HOSTS`, so a fake link can't collect voucher codes.
-- **Sales are counted when a voucher is first used**, not when it is printed.
+Requires Node.js 22.13 or newer (uses the built-in SQLite, no database to install).
 
-## Quick start (on your computer)
-
-```sh
-git clone https://github.com/mulokozisr/hotspot.git
-cd hotspot
-export HOTSPOT_SECRET_KEY=$(openssl rand -hex 32)
-npm run create-admin -- owner     # asks for a password (10+ characters)
-npm start                         # http://127.0.0.1:3100/admin
+```powershell
+npm install
+npm start
 npm test
 ```
 
-Without a MikroTik router you can still create packages and print vouchers; redeeming a voucher needs a router.
+- Portal: http://localhost:3000/portal/
+- Admin: http://localhost:3000/admin/
 
-## Using the admin panel
+On first start an admin account is created and its password is printed in the
+console and saved to `data/initial-admin.txt`. Log in, change the password in
+Settings, then delete that file. To choose it yourself, set `ADMIN_PASSWORD`
+before the first start.
 
-| Page | What it's for |
-| --- | --- |
-| **Dashboard** | Sales today, last 7 and 30 days, vouchers in use, sales by package, recent activations, router status. |
-| **Packages** | Name, price, time, optional data limit (MB), speed limit (`upload/download`, for example `2M/5M`) and devices per voucher. Retire a package to stop selling it without losing its history. |
-| **Vouchers** | Generate a batch (1–1000 codes), print it on A4 as cut-out tickets, or download it as CSV. Search vouchers and disable one (for example if a ticket was lost); it is also removed from the router. |
-| **Routers** | Add each MikroTik router with its API address and an API user. **Test** checks the connection and fills in the router identity. You can also see who is online. |
+Environment variables: `PORT` (default 3000), `DATA_DIR` (default `./data`),
+`ADMIN_USER`, `ADMIN_PASSWORD`, `TRUST_PROXY=1` when running behind a reverse proxy,
+`HOTSPOT_SECRET_KEY` (optional, see below).
 
-Codes are 8 characters from an alphabet without look-alike characters (no 0/O, 1/I/L). Customers can type them in lower case or with spaces or dashes.
+All data lives in `data/hotspot.db`. Back that file up **together with
+`data/secret.key`**: the router and M-Pesa passwords in the database are encrypted
+with that key, and without it they have to be entered again. To keep the key out of
+the data folder, set `HOTSPOT_SECRET_KEY` to 64 hex characters instead
+(`openssl rand -hex 32`); it is used in place of the file.
 
-## Setting up the MikroTik router
+## Connect a MikroTik router
 
-These steps assume the hotspot itself is already set up (`IP > Hotspot > Hotspot Setup`).
+The billing server must be reachable from the hotspot clients (for the portal)
+and must be able to reach the router (for the REST API). The simplest setup is
+a small PC or server on the router's LAN with a fixed IP.
 
-1. **Create an API user** limited to what the server needs:
-   ```
-   /user group add name=hotspot-api policy=read,write,api,!local,!telnet,!ssh,!ftp,!reboot,!policy,!test,!winbox,!web,!sniff,!sensitive,!romon
-   /user add name=hotspot-api group=hotspot-api password=CHANGE-ME address=<server IP>
-   ```
-2. **Enable the API** only for the server's address (use `api-ssl` on port 8729 if you have a certificate):
-   ```
-   /ip service set api address=<server IP>/32 disabled=no
-   ```
-3. **Allow PAP login**, which the portal uses to submit the code:
-   ```
-   /ip hotspot profile set [find] login-by=http-pap,mac-cookie
-   ```
-4. **Let devices reach the portal before they log in** (walled garden):
-   ```
-   /ip hotspot walled-garden add dst-host=portal.example.com
-   /ip hotspot walled-garden ip add action=accept dst-address=<server IP>
-   ```
-5. **Upload the login page.** Edit `mikrotik/login.html`, replacing `https://portal.example.com` with your server's address, and upload it to the router as `hotspot/login.html` (Winbox `Files`, drag and drop).
-6. In the admin panel, add the router under **Routers** and press **Test**.
+1. Run the hotspot wizard on the router: **IP > Hotspot > Hotspot Setup**.
+2. Edit the three values at the top of [mikrotik/setup.rsc](mikrotik/setup.rsc)
+   (billing server IP, port, API password) and paste it into the router terminal.
+   It enables PAP login, adds the portal to the walled garden, creates a
+   restricted `hotspot-billing` API user and enables the REST API for the
+   billing server's IP only. (This also limits WebFig on plain HTTP to that IP.)
+3. Edit `PORTAL_URL` in [mikrotik/login.html](mikrotik/login.html) and upload it
+   to the router's `hotspot/` folder, replacing `login.html`.
+4. In **Admin > Settings > Router**: choose MikroTik, enter the router IP, user
+   `hotspot-billing` and the password, then **Test connection** and **Push plans to router**.
+5. If your hotspot profile uses a DNS name (`dns-name`, for example `hotspot.lan`),
+   add it under **Router login host names**. The portal only sends voucher codes to
+   private addresses (10.x, 172.16–31.x, 192.168.x, 100.64–127.x) and the names
+   listed there, so a fake link can't collect codes.
 
-With several routers, set a unique `/system identity` on each one; the portal uses it to know which router a customer is on. With a single router, identity doesn't matter.
+How a login works: the router sends a new client to `login.html`, which forwards
+them to the portal with their MAC and the router's login URL. The portal checks
+the voucher, creates the hotspot user on the router, and posts the credentials
+back to the router, which lets the device online.
 
-The server creates one user profile per package on the router, named `hs-pkg-<id>`, and one hotspot user per voucher. Don't edit those by hand.
+## Online payments: M-Pesa STK push
 
-## Configuration
+Customers pick a plan, enter their Safaricom number, get the M-Pesa PIN prompt
+on their phone, and receive a voucher code as soon as they pay. The prompt
+arrives over the phone network, so nothing extra is needed in the walled garden.
 
-All settings are environment variables. See `.env.example`.
+### What you need from Safaricom
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `HOTSPOT_HOST` | `127.0.0.1` | Address to listen on. Keep it local and put nginx in front. |
-| `HOTSPOT_PORT` | `3100` | Port to listen on. |
-| `HOTSPOT_DATABASE` | `./data/hotspot.sqlite` | SQLite database file. |
-| `HOTSPOT_SECRET_KEY` | (none) | 64 hex characters (`openssl rand -hex 32`). Encrypts router API passwords. Required before adding routers. If you lose it, re-enter the router passwords. |
-| `HOTSPOT_BRAND` | `Wi-Fi Hotspot` | Name shown on the portal and vouchers. |
-| `HOTSPOT_CURRENCY` | `TZS` | Currency shown with prices. |
-| `HOTSPOT_SECURE_COOKIES` | `false` | Set to `true` when served over HTTPS. |
-| `HOTSPOT_LOGIN_HOSTS` | (none) | Extra router login host names allowed besides private IPs, comma separated. |
-| `HOTSPOT_EXPIRY_INTERVAL_MS` | `60000` | How often expired vouchers are removed from routers. |
+1. Create an account on https://developer.safaricom.co.ke and create an app
+   with **Lipa Na M-Pesa Sandbox** enabled. Copy its **Consumer Key** and **Consumer Secret**.
+2. For live payments, use **Go Live** on the portal with your Paybill or Till.
+   Safaricom then emails you the production **Passkey**. For a Till (Buy Goods)
+   you also need the **store number** (head office number) as the shortcode.
 
-## Deploying on a Linux server
+### Set it up
+
+1. **Admin > Settings > M-Pesa**: choose Sandbox, paste the consumer key and
+   secret. In sandbox the shortcode and passkey can stay empty (Safaricom's
+   test shortcode 174379 is used).
+2. **Public URL of this server**: Safaricom confirms each payment by calling
+   this server over HTTPS, so it must be reachable from the internet, e.g.
+   `https://billing.yourdomain.co.ke`. While testing on a PC you can use a
+   tunnel such as Cloudflare Tunnel or ngrok. The full callback address
+   (with its secret token) is shown under the field.
+3. Press **Test connection**, then set **Online payments** to *M-Pesa STK push*
+   in the General card.
+4. Buy a plan on the portal with your own number. In sandbox you'll get a
+   test prompt; no real money moves.
+5. To go live: switch Environment to Production, enter your shortcode
+   (and till number for Buy Goods) and the production passkey, and save.
+
+### How payments are confirmed
+
+- Safaricom's callback marks the payment paid, stores the M-Pesa receipt
+  number and issues the voucher. Callbacks must carry the secret token in the
+  URL, and an amount lower than the plan price is rejected.
+- If a callback never arrives, the server asks Daraja for the result itself
+  (while the customer's page is open, and every minute in the background), so
+  payments still complete when the public URL is down. Unanswered requests
+  fail after 5 minutes.
+- In **Admin > Payments** you can search by M-Pesa receipt, press
+  **Check status** on a pending payment, or mark it paid by hand after
+  checking your M-Pesa statement.
+- Prices are charged in whole shillings (rounded up).
+
+### Other providers
+
+Providers live in `src/billing.js` (`providers`); see `src/mpesa.js` for a
+complete example (`initiate`, `parseCallback`, `query`, `test`). The demo
+provider gives free vouchers: never leave it on in production.
+
+## Going live checklist
+
+- Change the admin password; delete `data/initial-admin.txt`
+- Set **Online payments** to M-Pesa (Production) or Off. Never leave it on Demo
+- M-Pesa: Production environment, live shortcode/passkey, HTTPS public URL, **Test connection** passes
+- Put the admin panel behind HTTPS (e.g. Caddy or nginx reverse proxy with `TRUST_PROXY=1`)
+- Run it as a service so it restarts on reboot (e.g. `pm2 start src/server.js --node-args="--no-warnings"`, or NSSM on Windows)
+- Back up `data/hotspot.db` and `data/secret.key` regularly
+
+## Running on a Linux server
 
 ```sh
 sudo useradd --system --home /var/lib/hotspot --create-home hotspot
 sudo git clone https://github.com/mulokozisr/hotspot.git /opt/hotspot
-sudo mkdir -p /etc/hotspot
-sudo cp /opt/hotspot/.env.example /etc/hotspot/hotspot.env
-sudo chmod 600 /etc/hotspot/hotspot.env        # then fill in HOTSPOT_SECRET_KEY and the rest
-sudo -u hotspot env $(sudo cat /etc/hotspot/hotspot.env | grep -v '^#' | xargs) \
-  node --disable-warning=ExperimentalWarning /opt/hotspot/src/cli.js create-admin owner
-sudo cp /opt/hotspot/deploy/hotspot.service /etc/systemd/system/
+cd /opt/hotspot && sudo npm ci --omit=dev
+sudo cp deploy/hotspot.service /etc/systemd/system/
 sudo systemctl enable --now hotspot
+sudo cat /var/lib/hotspot/initial-admin.txt     # first admin password
 ```
 
-Put nginx (or Caddy) in front with HTTPS and proxy to `127.0.0.1:3100`. Keep `/portal` reachable from the hotspot network; you can restrict `/admin` to your office or VPN.
-
-**Backups:** the whole state is the SQLite file. Back it up with `sqlite3 /var/lib/hotspot/hotspot.sqlite ".backup /backups/hotspot-$(date +%F).sqlite"`, and keep `HOTSPOT_SECRET_KEY` somewhere safe as well.
-
-**Updating:** `cd /opt/hotspot && sudo git pull && sudo systemctl restart hotspot`. Database changes are applied automatically at start-up.
+Put Caddy or nginx in front with HTTPS (needed for M-Pesa callbacks) and set
+`TRUST_PROXY=1` in `/etc/hotspot/hotspot.env`. Keep `/portal/` reachable from the
+hotspot network; you can restrict `/admin/` to your office or VPN.
+Update with `cd /opt/hotspot && sudo git pull && sudo npm ci --omit=dev && sudo systemctl restart hotspot`.
 
 ## Security
 
-- Admin passwords are hashed with scrypt; sign-in is rate limited (10 tries per 15 minutes per address), and so is voucher entry on the portal (15 tries per 15 minutes) to stop code guessing.
-- Sessions last 8 hours. Cookies are `HttpOnly` and `SameSite=Strict`, and only a hash of the session token is stored.
-- Admin form posts must come from the same site (Origin check), as well as the cookie rules above.
-- Router API passwords are encrypted with AES-256-GCM.
-- Pages send a strict Content-Security-Policy with no inline scripts.
+- Admin passwords are hashed with scrypt; only a hash of each session token is stored.
+  Sessions last 12 hours; changing the password signs out other sessions.
+- Login (10 tries / 10 min), voucher entry (15 / 5 min) and purchases are rate limited per address.
+- Cookies are `HttpOnly` and `SameSite=Strict`, and admin changes are refused if the
+  browser says they came from another site.
+- Router and M-Pesa passwords are encrypted (AES-256-GCM) and never sent back to the browser.
+- Pages send a Content-Security-Policy that allows scripts from this server only.
+- M-Pesa callbacks must carry a secret token and match a payment we started, for at least its price.
+- CSV exports can't trigger spreadsheet formulas.
 
 ## Project layout
 
 ```
-src/server.js     HTTP server and routes (portal + admin)
-src/hotspot.js    Business logic: packages, vouchers, redemption, expiry, dashboard
-src/gateway.js    What the server does on a router (profiles, users, sessions)
-src/routeros.js   Minimal RouterOS API client
-src/auth.js       Admin accounts and sessions
-src/db.js         SQLite schema and migrations
-src/views.js      HTML pages
-src/cli.js        create-admin command
-public/           CSS and small scripts
-mikrotik/         login.html to upload to the router
-deploy/           systemd unit
-test/             Tests (npm test)
+src/server.js     starts the server and background jobs
+src/app.js        API routes and security middleware
+src/billing.js    vouchers, activation, payments, expiry job
+src/router.js     MikroTik REST client + simulation mode
+src/mpesa.js      M-Pesa Daraja STK push client
+src/auth.js       admin accounts and sessions
+src/db.js         SQLite schema and settings
+public/portal/    captive portal page (loginhost.js: which router addresses may receive codes)
+public/admin/     admin dashboard
+mikrotik/         router script and login.html redirect
+deploy/           systemd service for Linux
+test/             automated tests (npm test)
 ```
-
-## Database
-
-| Table | Holds |
-| --- | --- |
-| `admins`, `admin_sessions` | Admin accounts and sign-in sessions |
-| `routers` | MikroTik routers, encrypted API passwords, last contact and error |
-| `packages` | What you sell: price, time, data, speed and device limits |
-| `voucher_batches` | Each generated batch, with its note |
-| `vouchers` | Each code: status (`unused`, `active`, `expired`, `disabled`), router, device MAC, first use, expiry |
-| `voucher_events` | History of each voucher (created, activated, expired, disabled) |
-| `schema_migrations` | Which database changes have been applied |
